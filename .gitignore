@@ -110,3 +110,6 @@ dmypy.json
 
 #Misc
 GEMINI.md
+.gemini/
+gha-creds-*.json
+.github/

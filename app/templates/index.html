@@ -35,6 +35,23 @@
         }
         .button-group button {
             margin-right: 10px;
+            margin-bottom: 10px;
+        }
+        #chain-explorer {
+            display: none;
+            margin-top: 20px;
+            padding: 10px;
+            border: 1px solid #ccc;
+        }
+        .block {
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+            margin-bottom: 10px;
+        }
+        .transaction {
+            margin-left: 20px;
+            border-left: 2px solid #ddd;
+            padding-left: 10px;
         }
     </style>
 </head>
@@ -56,16 +73,22 @@
             <div class="button-group">
                 <button id="mine-button">Mine New Block</button>
                 <button id="resolve-button">Resolve Conflicts</button>
+                <button id="toggle-chain-button">Toggle Chain Explorer</button>
             </div>
             <div id="status"></div>
         </div>
     </div>
 
+    <div id="chain-explorer">
+        <h2>Chain Explorer</h2>
+        <div id="chain-container"></div>
+    </div>
+
     <script type="text/javascript">
         const statusDiv = document.getElementById('status');
-
-        // Create a network
         const container = document.getElementById('dream-map');
+        const chainContainer = document.getElementById('chain-container');
+        const chainExplorer = document.getElementById('chain-explorer');
         let network = null;
 
         function drawGraph() {
@@ -78,6 +101,32 @@
                     };
                     const options = {};
                     network = new vis.Network(container, graphData, options);
+                });
+        }
+
+        function displayChain() {
+            fetch('/chain')
+                .then(response => response.json())
+                .then(data => {
+                    let chainHtml = '';
+                    data.chain.forEach(block => {
+                        chainHtml += '<div class="block">';
+                        chainHtml += `<h3>Block ${block.index}</h3>`;
+                        chainHtml += `<p><strong>Timestamp:</strong> ${new Date(block.timestamp * 1000).toLocaleString()}</p>`;
+                        chainHtml += `<p><strong>Connection Tag:</strong> ${block.connection_tag}</p>`;
+                        chainHtml += `<p><strong>Validator:</strong> ${block.validator}</p>`;
+                        chainHtml += `<p><strong>Previous Hash:</strong> ${block.previous_hash}</p>`;
+                        chainHtml += '<h4>Transactions</h4>';
+                        block.transactions.forEach(tx => {
+                            chainHtml += '<div class="transaction">';
+                            chainHtml += `<p><strong>Author:</strong> ${tx.author_node}</p>`;
+                            chainHtml += `<p><strong>Tags:</strong> ${tx.dream_tags.join(', ')}</p>`;
+                            chainHtml += `<p><strong>Hash:</strong> ${tx.dream_hash}</p>`;
+                            chainHtml += '</div>';
+                        });
+                        chainHtml += '</div>';
+                    });
+                    chainContainer.innerHTML = chainHtml;
                 });
         }
 
@@ -104,6 +153,9 @@
                 .then(data => {
                     statusDiv.textContent = data.message;
                     drawGraph();
+                    if (chainExplorer.style.display === 'block') {
+                        displayChain();
+                    }
                 });
         });
 
@@ -113,7 +165,19 @@
                 .then(data => {
                     statusDiv.textContent = data.message;
                     drawGraph();
+                    if (chainExplorer.style.display === 'block') {
+                        displayChain();
+                    }
                 });
+        });
+
+        document.getElementById('toggle-chain-button').addEventListener('click', function () {
+            if (chainExplorer.style.display === 'none' || chainExplorer.style.display === '') {
+                chainExplorer.style.display = 'block';
+                displayChain();
+            } else {
+                chainExplorer.style.display = 'none';
+            }
         });
 
         drawGraph();

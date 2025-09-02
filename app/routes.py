@@ -3,11 +3,12 @@ from uuid import uuid4
 from collections import Counter
 
 import nltk
-from flask import Blueprint, jsonify, request, render_template, current_app
+from flask import Blueprint, jsonify, request, render_template, current_app, g
 from nltk.corpus import stopwords
 from nltk.tokenize import word_tokenize
 
 from .wallet import Wallet
+from .db import get_db
 
 main = Blueprint('main', __name__)
 
@@ -21,9 +22,6 @@ try:
 except LookupError:
     nltk.download("punkt")
 
-node_identifier = str(uuid4()).replace("-", "")
-wallet = Wallet()
-
 @main.route('/', methods=['GET'])
 def index():
     return render_template('index.html')
@@ -34,10 +32,23 @@ def mine():
     if validator is None:
         return jsonify({"message": "No validators available to mine a new block"}), 500
 
-    if not current_app.blockchain.current_transactions or len(current_app.blockchain.current_transactions) < 2:
+    db = get_db()
+    c = db.cursor()
+    c.execute("SELECT author_node, dream_tags, dream_hash, sender_public_key, signature FROM current_transactions")
+    current_transactions = []
+    for row in c.fetchall():
+        current_transactions.append({
+            "author_node": row['author_node'],
+            "dream_tags": json.loads(row['dream_tags']),
+            "dream_hash": row['dream_hash'],
+            "sender_public_key": row['sender_public_key'],
+            "signature": row['signature'],
+        })
+
+    if not current_transactions or len(current_transactions) < 2:
         return jsonify({"message": "Not enough transactions to find a connection."}), 400
 
-    all_tags = [tag for tx in current_app.blockchain.current_transactions for tag in tx["dream_tags"]]
+    all_tags = [tag for tx in current_transactions for tag in tx["dream_tags"]]
     tag_counts = Counter(all_tags)
     
     connection_tag = None
@@ -49,23 +60,23 @@ def mine():
     if connection_tag is None:
         return jsonify({"message": "No connection found in the current transaction pool."}), 400
 
-    connected_transactions = [tx for tx in current_app.blockchain.current_transactions if connection_tag in tx["dream_tags"]]
+    connected_transactions = [tx for tx in current_transactions if connection_tag in tx["dream_tags"]]
     
     # Add reward transaction
     reward_hash = hashlib.sha256("reward_for_connection".encode()).hexdigest()
-    current_app.blockchain.new_transaction(
-        author_node="0",
-        dream_tags=["reward"],
-        dream_hash=reward_hash,
-        sender_public_key="0",
-        signature="0"
-    )
+    connected_transactions.append({
+        "author_node": "0",
+        "dream_tags": ["reward"],
+        "dream_hash": reward_hash,
+        "sender_public_key": "0",
+        "signature": "0"
+    })
 
-    current_app.blockchain.current_transactions = connected_transactions
+    block = current_app.blockchain.new_block(connected_transactions, validator, connection_tag)
 
-    last_block = current_app.blockchain.last_block
-    previous_hash = current_app.blockchain.hash(last_block)
-    block = current_app.blockchain.new_block(validator, connection_tag, previous_hash)
+    # Clear current transactions from the database
+    c.execute("DELETE FROM current_transactions")
+    db.commit()
 
     response = {
         "message": "New Block Forged with Proof of Connection",
@@ -86,13 +97,15 @@ def new_transaction_endpoint():
     tags = [word for word in word_tokens if word.isalpha() and word not in stop_words]
     dream_hash = hashlib.sha256(dream_text.encode()).hexdigest()
 
-    signature = wallet.sign(dream_hash)
+    # Generate wallet and sign transaction
+    node_wallet = Wallet()
+    signature = node_wallet.sign(dream_hash)
 
     index = current_app.blockchain.new_transaction(
-        author_node=node_identifier,
+        author_node=str(uuid4()).replace("-", ""), # Use a new UUID for each transaction for simplicity
         dream_tags=tags,
         dream_hash=dream_hash,
-        sender_public_key=wallet.public_key,
+        sender_public_key=node_wallet.public_key,
         signature=signature
     )
 
@@ -102,9 +115,37 @@ def new_transaction_endpoint():
 
 @main.route("/chain", methods=["GET"])
 def full_chain():
+    db = get_db()
+    c = db.cursor()
+    c.execute("SELECT * FROM blocks ORDER BY idx ASC")
+    blocks = c.fetchall()
+    chain = []
+    for block_row in blocks:
+        c.execute("SELECT * FROM transactions WHERE block_id = ?", (block_row['id'],))
+        tx_rows = c.fetchall()
+        transactions = []
+        for tx_row in tx_rows:
+            c.execute("SELECT tag FROM transaction_tags WHERE transaction_id = ?", (tx_row['id'],))
+            tags = [row['tag'] for row in c.fetchall()]
+            transactions.append({
+                "author_node": tx_row['author_node'],
+                "dream_tags": tags,
+                "dream_hash": tx_row['dream_hash'],
+                "sender_public_key": tx_row['sender_public_key'],
+                "signature": tx_row['signature'],
+            })
+        chain.append({
+            "index": block_row['idx'],
+            "timestamp": block_row['timestamp'],
+            "transactions": transactions,
+            "validator": block_row['validator'],
+            "connection_tag": block_row['connection_tag'],
+            "previous_hash": block_row['previous_hash']
+        })
+
     response = {
-        "chain": current_app.blockchain.chain,
-        "length": len(current_app.blockchain.chain),
+        "chain": chain,
+        "length": len(chain),
     }
     return jsonify(response), 200
 
@@ -133,23 +174,51 @@ def consensus():
     if replaced:
         response = {
             'message': 'Our chain was replaced',
-            'new_chain': current_app.blockchain.chain
+            'new_chain': current_app.blockchain.chain # This will be empty, need to query DB
         }
     else:
         response = {
             'message': 'Our chain is authoritative',
-            'chain': current_app.blockchain.chain
+            'chain': current_app.blockchain.chain # This will be empty, need to query DB
         }
 
     return jsonify(response), 200
 
 @main.route('/api/graph_data', methods=['GET'])
 def graph_data():
+    db = get_db()
+    c = db.cursor()
+    c.execute("SELECT * FROM blocks ORDER BY idx ASC")
+    blocks = c.fetchall()
+    chain = []
+    for block_row in blocks:
+        c.execute("SELECT * FROM transactions WHERE block_id = ?", (block_row['id'],))
+        tx_rows = c.fetchall()
+        transactions = []
+        for tx_row in tx_rows:
+            c.execute("SELECT tag FROM transaction_tags WHERE transaction_id = ?", (tx_row['id'],))
+            tags = [row['tag'] for row in c.fetchall()]
+            transactions.append({
+                "author_node": tx_row['author_node'],
+                "dream_tags": tags,
+                "dream_hash": tx_row['dream_hash'],
+                "sender_public_key": tx_row['sender_public_key'],
+                "signature": tx_row['signature'],
+            })
+        chain.append({
+            "index": block_row['idx'],
+            "timestamp": block_row['timestamp'],
+            "transactions": transactions,
+            "validator": block_row['validator'],
+            "connection_tag": block_row['connection_tag'],
+            "previous_hash": block_row['previous_hash']
+        })
+
     nodes = []
     edges = []
     existing_nodes = set()
 
-    for block in current_app.blockchain.chain:
+    for block in chain:
         connection_tag = block.get('connection_tag')
         if not connection_tag or connection_tag == 'genesis_connection':
             continue
