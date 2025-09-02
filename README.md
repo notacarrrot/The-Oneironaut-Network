@@ -11,6 +11,7 @@ An oneironaut is an explorer of dreams. This project is a blockchain-based platf
 *   **Cryptographic Security:** Transactions are secured with digital signatures, ensuring user ownership and data integrity.
 *   **Node Network:** Supports multiple nodes and can resolve conflicts using the longest-chain rule.
 *   **Persistent Storage:** The blockchain state is saved to an SQLite database, ensuring data survives restarts.
+*   **Improved Transaction Handling:** Transactions are now managed in an in-memory pool before being committed to a block, improving efficiency and and reliability.
 
 ## Project Structure
 
@@ -23,6 +24,8 @@ The project is structured as a scalable Flask application:
 |   |-- blockchain.py     # Core Blockchain class
 |   |-- routes.py         # Flask routes and API endpoints
 |   |-- wallet.py         # Wallet for key management and signing
+|   |-- db.py             # Database connection and initialization
+|   |-- schema.sql        # Database schema definition
 |   |-- templates/
 |       |-- index.html    # Main web interface
 |-- run.py                # Main entry point to run the application
@@ -30,7 +33,7 @@ The project is structured as a scalable Flask application:
 |-- .gitignore            # Git ignore file
 |-- .flake8               # Flake8 configuration
 |-- pyproject.toml        # Black configuration
-|-- blockchain.db         # SQLite database file
+|-- blockchain.db         # SQLite database file (created on first run)
 ```
 
 ## Setup and Installation
@@ -55,7 +58,22 @@ The project is structured as a scalable Flask application:
     pip install -r requirements.txt
     ```
 
-4.  **Run the application:**
+4.  **Initialize the database and create the genesis block:**
+    *   **Important:** If you have an old `blockchain.db` file, please delete it before running this command to ensure the correct schema is applied.
+    *   On Windows:
+        ```bash
+        del instance\blockchain.db
+        ```
+    *   On macOS and Linux:
+        ```bash
+        rm instance/blockchain.db
+        ```
+    *   Then, run:
+        ```bash
+        flask --app run init-db
+        ```
+
+5.  **Run the application:**
     ```bash
     python run.py
     ```
