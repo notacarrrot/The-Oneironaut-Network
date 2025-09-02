@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>The Oneironaut Network</title>
+    <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -11,6 +12,11 @@
         }
         h1, h2 {
             color: #333;
+        }
+        #dream-map {
+            width: 100%;
+            height: 500px;
+            border: 1px solid lightgray;
         }
         .container {
             display: flex;
@@ -27,16 +33,6 @@
             width: 100%;
             height: 100px;
         }
-        .block {
-            border: 1px solid #ccc;
-            padding: 10px;
-            margin-bottom: 10px;
-        }
-        .transaction {
-            border-top: 1px solid #eee;
-            padding-top: 5px;
-            margin-top: 5px;
-        }
         .button-group button {
             margin-right: 10px;
         }
@@ -46,40 +42,81 @@
     <h1>The Oneironaut Network</h1>
     <div class="container">
         <div class="main-content">
+            <h2>Dream Map</h2>
+            <div id="dream-map"></div>
+        </div>
+        <div class="sidebar">
             <h2>Submit a Dream</h2>
-            <form action="/transactions/new" method="post">
+            <form id="dream-form">
                 <textarea name="dream_text" placeholder="Enter your dream text..."></textarea>
                 <br>
                 <button type="submit">Submit</button>
             </form>
-
-            <h2>Blockchain</h2>
-            <div id="blockchain">
-                {% for block in chain %}
-                <div class="block">
-                    <h3>Block {{ block.index }}</h3>
-                    <p><strong>Connection Tag:</strong> {{ block.connection_tag }}</p>
-                    <p><strong>Validator:</strong> {{ block.validator }}</p>
-                    <p><strong>Previous Hash:</strong> {{ block.previous_hash }}</p>
-                    <h4>Transactions</h4>
-                    {% for tx in block.transactions %}
-                    <div class="transaction">
-                        <p><strong>Author:</strong> {{ tx.author_node }}</p>
-                        <p><strong>Tags:</strong> {{ tx.dream_tags|join(', ') }}</p>
-                        <p><strong>Hash:</strong> {{ tx.dream_hash }}</p>
-                    </div>
-                    {% endfor %}
-                </div>
-                {% endfor %}
-            </div>
-        </div>
-        <div class="sidebar">
             <h2>Controls</h2>
             <div class="button-group">
-                <button onclick="window.location.href='/mine'">Mine New Block</button>
-                <button onclick="window.location.href='/nodes/resolve'">Resolve Conflicts</button>
+                <button id="mine-button">Mine New Block</button>
+                <button id="resolve-button">Resolve Conflicts</button>
             </div>
+            <div id="status"></div>
         </div>
     </div>
+
+    <script type="text/javascript">
+        const statusDiv = document.getElementById('status');
+
+        // Create a network
+        const container = document.getElementById('dream-map');
+        let network = null;
+
+        function drawGraph() {
+            fetch('/api/graph_data')
+                .then(response => response.json())
+                .then(data => {
+                    const graphData = {
+                        nodes: new vis.DataSet(data.nodes),
+                        edges: new vis.DataSet(data.edges),
+                    };
+                    const options = {};
+                    network = new vis.Network(container, graphData, options);
+                });
+        }
+
+        document.getElementById('dream-form').addEventListener('submit', function (event) {
+            event.preventDefault();
+            const dreamText = event.target.dream_text.value;
+            fetch('/transactions/new', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ dream_text: dreamText }),
+            })
+            .then(response => response.json())
+            .then(data => {
+                statusDiv.textContent = data.message;
+                event.target.dream_text.value = '';
+            });
+        });
+
+        document.getElementById('mine-button').addEventListener('click', function () {
+            fetch('/mine')
+                .then(response => response.json())
+                .then(data => {
+                    statusDiv.textContent = data.message;
+                    drawGraph();
+                });
+        });
+
+        document.getElementById('resolve-button').addEventListener('click', function () {
+            fetch('/nodes/resolve')
+                .then(response => response.json())
+                .then(data => {
+                    statusDiv.textContent = data.message;
+                    drawGraph();
+                });
+        });
+
+        drawGraph();
+    </script>
 </body>
 </html>

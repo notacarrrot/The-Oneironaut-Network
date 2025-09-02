@@ -5,3 +5,4 @@ Jinja2==3.0.3
 Werkzeug==2.0.3
 flake8==5.0.4
 black==22.10.0
+pycryptodome==3.15.0

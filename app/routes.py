@@ -3,9 +3,11 @@ from uuid import uuid4
 from collections import Counter
 
 import nltk
-from flask import Blueprint, jsonify, request, render_template, redirect, url_for, current_app
+from flask import Blueprint, jsonify, request, render_template, current_app
 from nltk.corpus import stopwords
 from nltk.tokenize import word_tokenize
+
+from .wallet import Wallet
 
 main = Blueprint('main', __name__)
 
@@ -20,21 +22,20 @@ except LookupError:
     nltk.download("punkt")
 
 node_identifier = str(uuid4()).replace("-", "")
+wallet = Wallet()
 
 @main.route('/', methods=['GET'])
 def index():
-    return render_template('index.html', chain=current_app.blockchain.chain)
+    return render_template('index.html')
 
 @main.route("/mine", methods=["GET"])
 def mine():
-    print("\n--- Mining a new block with Proof of Connection ---")
     validator = current_app.blockchain.select_validator()
     if validator is None:
         return jsonify({"message": "No validators available to mine a new block"}), 500
 
-    # Find a connection in the transaction pool
     if not current_app.blockchain.current_transactions or len(current_app.blockchain.current_transactions) < 2:
-        return redirect(url_for('main.index'))
+        return jsonify({"message": "Not enough transactions to find a connection."}), 400
 
     all_tags = [tag for tx in current_app.blockchain.current_transactions for tag in tx["dream_tags"]]
     tag_counts = Counter(all_tags)
@@ -46,65 +47,57 @@ def mine():
             break
 
     if connection_tag is None:
-        return redirect(url_for('main.index'))
+        return jsonify({"message": "No connection found in the current transaction pool."}), 400
 
-    print(f"Found connection with tag: {connection_tag}")
-
-    # Filter transactions that have the connection tag
     connected_transactions = [tx for tx in current_app.blockchain.current_transactions if connection_tag in tx["dream_tags"]]
     
     # Add reward transaction
-    reward_transaction = {
-        "author_node": "0",
-        "dream_tags": ["reward"],
-        "dream_hash": hashlib.sha256("reward_for_connection".encode()).hexdigest(),
-    }
-    connected_transactions.append(reward_transaction)
+    reward_hash = hashlib.sha256("reward_for_connection".encode()).hexdigest()
+    current_app.blockchain.new_transaction(
+        author_node="0",
+        dream_tags=["reward"],
+        dream_hash=reward_hash,
+        sender_public_key="0",
+        signature="0"
+    )
 
-    # Update current transactions
     current_app.blockchain.current_transactions = connected_transactions
 
     last_block = current_app.blockchain.last_block
     previous_hash = current_app.blockchain.hash(last_block)
     block = current_app.blockchain.new_block(validator, connection_tag, previous_hash)
 
-    print(f"New block forged: {block}")
-    print("--- End of mining ---")
-    return redirect(url_for('main.index'))
+    response = {
+        "message": "New Block Forged with Proof of Connection",
+        "block": block
+    }
+    return jsonify(response), 200
 
 
 @main.route("/transactions/new", methods=["POST"])
 def new_transaction_endpoint():
-    print("\n--- Received new transaction ---")
-    dream_text = request.form['dream_text']
-    if not dream_text:
+    values = request.get_json()
+    if not values or 'dream_text' not in values:
         return "Missing values", 400
 
-    print(f"Dream Text: {dream_text}")
-
-    # Extract tags from the dream text
+    dream_text = values['dream_text']
     stop_words = set(stopwords.words("english"))
     word_tokens = word_tokenize(dream_text.lower())
-    # Remove punctuation and stopwords
-    tags = [
-        word
-        for word in word_tokens
-        if word.isalpha() and word not in stop_words
-    ]
-    print(f"Extracted Tags: {tags}")
-
+    tags = [word for word in word_tokens if word.isalpha() and word not in stop_words]
     dream_hash = hashlib.sha256(dream_text.encode()).hexdigest()
-    print(f"Dream Hash: {dream_hash}")
+
+    signature = wallet.sign(dream_hash)
 
     index = current_app.blockchain.new_transaction(
         author_node=node_identifier,
         dream_tags=tags,
         dream_hash=dream_hash,
+        sender_public_key=wallet.public_key,
+        signature=signature
     )
 
-    print(f"Transaction will be added to Block {index}")
-    print("--- End of transaction ---")
-    return redirect(url_for('main.index'))
+    response = {"message": f"Transaction will be added to Block {index}"}
+    return jsonify(response), 201
 
 
 @main.route("/chain", methods=["GET"])
@@ -119,7 +112,6 @@ def full_chain():
 @main.route('/nodes/register', methods=['POST'])
 def register_nodes():
     values = request.get_json()
-
     nodes = values.get('nodes')
     if nodes is None:
         return "Error: Please supply a valid list of nodes", 400
@@ -139,8 +131,39 @@ def consensus():
     replaced = current_app.blockchain.resolve_conflicts()
 
     if replaced:
-        print("Chain was replaced")
+        response = {
+            'message': 'Our chain was replaced',
+            'new_chain': current_app.blockchain.chain
+        }
     else:
-        print("Chain is authoritative")
+        response = {
+            'message': 'Our chain is authoritative',
+            'chain': current_app.blockchain.chain
+        }
 
-    return redirect(url_for('main.index'))
+    return jsonify(response), 200
+
+@main.route('/api/graph_data', methods=['GET'])
+def graph_data():
+    nodes = []
+    edges = []
+    existing_nodes = set()
+
+    for block in current_app.blockchain.chain:
+        connection_tag = block.get('connection_tag')
+        if not connection_tag or connection_tag == 'genesis_connection':
+            continue
+
+        if connection_tag not in existing_nodes:
+            nodes.append({"id": connection_tag, "label": connection_tag})
+            existing_nodes.add(connection_tag)
+
+        for tx in block['transactions']:
+            for tag in tx['dream_tags']:
+                if tag != connection_tag:
+                    if tag not in existing_nodes:
+                        nodes.append({"id": tag, "label": tag})
+                        existing_nodes.add(tag)
+                    edges.append({"from": connection_tag, "to": tag})
+
+    return jsonify({"nodes": nodes, "edges": edges})
