@@ -1,4 +1,5 @@
 import hashlib
+import json
 from uuid import uuid4
 from collections import Counter
 
@@ -32,23 +33,13 @@ def mine():
     if validator is None:
         return jsonify({"message": "No validators available to mine a new block"}), 500
 
-    db = get_db()
-    c = db.cursor()
-    c.execute("SELECT author_node, dream_tags, dream_hash, sender_public_key, signature FROM current_transactions")
-    current_transactions = []
-    for row in c.fetchall():
-        current_transactions.append({
-            "author_node": row['author_node'],
-            "dream_tags": json.loads(row['dream_tags']),
-            "dream_hash": row['dream_hash'],
-            "sender_public_key": row['sender_public_key'],
-            "signature": row['signature'],
-        })
+    # Get pending transactions from in-memory list
+    pending_transactions = current_app.blockchain.pending_transactions
 
-    if not current_transactions or len(current_transactions) < 2:
+    if not pending_transactions or len(pending_transactions) < 2:
         return jsonify({"message": "Not enough transactions to find a connection."}), 400
 
-    all_tags = [tag for tx in current_transactions for tag in tx["dream_tags"]]
+    all_tags = [tag for tx in pending_transactions for tag in tx["dream_tags"]]
     tag_counts = Counter(all_tags)
     
     connection_tag = None
@@ -60,7 +51,7 @@ def mine():
     if connection_tag is None:
         return jsonify({"message": "No connection found in the current transaction pool."}), 400
 
-    connected_transactions = [tx for tx in current_transactions if connection_tag in tx["dream_tags"]]
+    connected_transactions = [tx for tx in pending_transactions if connection_tag in tx["dream_tags"]]
     
     # Add reward transaction
     reward_hash = hashlib.sha256("reward_for_connection".encode()).hexdigest()
@@ -74,9 +65,8 @@ def mine():
 
     block = current_app.blockchain.new_block(connected_transactions, validator, connection_tag)
 
-    # Clear current transactions from the database
-    c.execute("DELETE FROM current_transactions")
-    db.commit()
+    # Clear pending transactions from in-memory list
+    current_app.blockchain.pending_transactions = []
 
     response = {
         "message": "New Block Forged with Proof of Connection",
@@ -121,7 +111,7 @@ def full_chain():
     blocks = c.fetchall()
     chain = []
     for block_row in blocks:
-        c.execute("SELECT * FROM transactions WHERE block_id = ?", (block_row['id'],))
+        c.execute("SELECT * FROM transactions WHERE block_index = ?", (block_row['idx'],))
         tx_rows = c.fetchall()
         transactions = []
         for tx_row in tx_rows:
@@ -171,15 +161,43 @@ def register_nodes():
 def consensus():
     replaced = current_app.blockchain.resolve_conflicts()
 
+    db = get_db()
+    c = db.cursor()
+    c.execute("SELECT * FROM blocks ORDER BY idx ASC")
+    blocks = c.fetchall()
+    chain = []
+    for block_row in blocks:
+        c.execute("SELECT * FROM transactions WHERE block_index = ?", (block_row['idx'],))
+        tx_rows = c.fetchall()
+        transactions = []
+        for tx_row in tx_rows:
+            c.execute("SELECT tag FROM transaction_tags WHERE transaction_id = ?", (tx_row['id'],))
+            tags = [row['tag'] for row in c.fetchall()]
+            transactions.append({
+                "author_node": tx_row['author_node'],
+                "dream_tags": tags,
+                "dream_hash": tx_row['dream_hash'],
+                "sender_public_key": tx_row['sender_public_key'],
+                "signature": tx_row['signature'],
+            })
+        chain.append({
+            "index": block_row['idx'],
+            "timestamp": block_row['timestamp'],
+            "transactions": transactions,
+            "validator": block_row['validator'],
+            "connection_tag": block_row['connection_tag'],
+            "previous_hash": block_row['previous_hash']
+        })
+
     if replaced:
         response = {
             'message': 'Our chain was replaced',
-            'new_chain': current_app.blockchain.chain # This will be empty, need to query DB
+            'new_chain': chain
         }
     else:
         response = {
             'message': 'Our chain is authoritative',
-            'chain': current_app.blockchain.chain # This will be empty, need to query DB
+            'chain': chain
         }
 
     return jsonify(response), 200
@@ -192,7 +210,7 @@ def graph_data():
     blocks = c.fetchall()
     chain = []
     for block_row in blocks:
-        c.execute("SELECT * FROM transactions WHERE block_id = ?", (block_row['id'],))
+        c.execute("SELECT * FROM transactions WHERE block_index = ?", (block_row['idx'],))
         tx_rows = c.fetchall()
         transactions = []
         for tx_row in tx_rows:

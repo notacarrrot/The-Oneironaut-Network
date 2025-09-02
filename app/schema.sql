@@ -8,12 +8,11 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    block_id INTEGER NOT NULL,
+    block_index INTEGER NOT NULL,
     author_node TEXT NOT NULL,
     dream_hash TEXT NOT NULL,
     sender_public_key TEXT NOT NULL,
-    signature TEXT NOT NULL,
-    FOREIGN KEY (block_id) REFERENCES blocks (id)
+    signature TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS transaction_tags (
     transaction_id INTEGER NOT NULL,

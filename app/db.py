@@ -26,7 +26,7 @@ def init_db(app):
     # Create the genesis block after schema is initialized
     from .blockchain import Blockchain
     blockchain_instance = Blockchain(init_chain=False) # Don't load from DB yet
-    blockchain_instance.new_block(previous_hash="1", validator="genesis_validator", connection_tag="genesis_connection")
+    blockchain_instance.new_block(transactions=[], previous_hash="1", validator="genesis_validator", connection_tag="genesis_connection")
 
 def init_app(app):
     app.teardown_appcontext(close_db)
